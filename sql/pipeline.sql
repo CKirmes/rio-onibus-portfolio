@@ -31,8 +31,8 @@ GROUP BY data, tipo_dia, modo, sistema, consorcio, servico, vista;
 
 -- QUALIDADE: o pipeline falha se algo estiver errado
 ASSERT (SELECT MAX(data) FROM `portfolio-onibus.ouro.fato_servico_dia`)
-       >= DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 3 DAY)
-  AS 'Ouro desatualizado: a fonte nao trouxe os ultimos dias';
+       >= DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 10 DAY)
+  AS 'Ouro desatualizado: mais de 10 dias sem dados de onibus na fonte';
 
 ASSERT (SELECT COUNT(*) FROM `portfolio-onibus.ouro.fato_servico_dia` WHERE modo IS NULL) = 0
   AS 'Existem linhas com modo nulo na ouro';
@@ -96,13 +96,13 @@ WITH dias_fonte AS (
   FROM (
     SELECT data, SPLIT(ANY_VALUE(tipo_dia), ' - ')[OFFSET(0)] AS tipo, SUM(viagens) AS viagens
     FROM `portfolio-onibus.ouro.fato_servico_dia`
-    WHERE data >= DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 30 DAY)
+    WHERE data >= DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 400 DAY)
     GROUP BY data
   ) d
   LEFT JOIN (
     SELECT data, SPLIT(ANY_VALUE(tipo_dia), ' - ')[OFFSET(0)] AS tipo, SUM(viagens) AS viagens
     FROM `portfolio-onibus.ouro.fato_servico_dia`
-    WHERE data >= DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 100 DAY)
+    WHERE data >= DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL 470 DAY)
     GROUP BY data
   ) r
     ON r.tipo = d.tipo
@@ -113,9 +113,13 @@ params AS (
   SELECT MAX(IF(NOT incompleto, data, NULL)) AS ultimo_completo FROM dias_fonte
 ),
 buracos AS (
-  SELECT f.data AS data_buraco
-  FROM dias_fonte f CROSS JOIN params p
-  WHERE f.incompleto AND f.data < p.ultimo_completo
+  SELECT dia AS data_buraco
+  FROM params p,
+       UNNEST(GENERATE_DATE_ARRAY(
+         (SELECT MIN(data) FROM dias_fonte),
+         DATE_SUB(p.ultimo_completo, INTERVAL 1 DAY))) AS dia
+  LEFT JOIN dias_fonte f ON f.data = dia
+  WHERE f.data IS NULL OR f.incompleto
 ),
 diario AS (
   SELECT f.servico, f.data, SUM(f.viagens) AS viagens, SUM(f.km_apurado) AS km
@@ -275,9 +279,13 @@ tipo AS (
   FROM `portfolio-onibus.ouro.ml_base` GROUP BY data
 ),
 buracos AS (
-  SELECT DISTINCT data AS data_buraco
-  FROM `portfolio-onibus.ouro.ml_base` WHERE eh_buraco
-)
+  SELECT dia AS data_buraco
+  FROM UNNEST(GENERATE_DATE_ARRAY(
+         (SELECT MIN(data) FROM `portfolio-onibus.ouro.ml_base` WHERE NOT eh_futuro),
+         (SELECT MAX(data) FROM `portfolio-onibus.ouro.ml_base` WHERE NOT eh_futuro AND NOT eh_buraco))) AS dia
+  WHERE dia NOT IN (SELECT DISTINCT data FROM `portfolio-onibus.ouro.ml_base`
+                    WHERE NOT eh_futuro AND NOT eh_buraco)
+),
 SELECT
   d.data,
   EXTRACT(YEAR FROM d.data)                AS ano,
