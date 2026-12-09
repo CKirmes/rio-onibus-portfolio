@@ -285,7 +285,7 @@ buracos AS (
          (SELECT MAX(data) FROM `portfolio-onibus.ouro.ml_base` WHERE NOT eh_futuro AND NOT eh_buraco))) AS dia
   WHERE dia NOT IN (SELECT DISTINCT data FROM `portfolio-onibus.ouro.ml_base`
                     WHERE NOT eh_futuro AND NOT eh_buraco)
-),
+)
 SELECT
   d.data,
   EXTRACT(YEAR FROM d.data)                AS ano,
